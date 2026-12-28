@@ -1,0 +1,6 @@
+benchmark,per_model,base_pct,dice_final_pct,legalbest_pct
+ScreenSpot-V2,1272,92.22,92.3,92.22
+OSWorld-G,563,61.37,59.22,60.59
+ScreenSpot-Pro,1581,56.86,56.36,57.18
+MMBench-GUI,3594,81.72,81.66,81.97
+UI-Vision,5479,29.15,27.76,29.11
