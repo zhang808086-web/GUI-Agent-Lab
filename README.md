@@ -1,35 +1,46 @@
 # GUI Agent Lab
 
-**界面智能体学到了更接近教师的动作分布，为什么仍可能完不成任务？**
+[English](README.md) · [中文](README.zh-CN.md)
 
-我从两个角度研究这个问题。训练阶段，我用教师模型监督学生在当前界面上的决策，观察学生如何改变。交互阶段，我从一条失败轨迹的中间恢复环境，比较不同动作能否让任务继续推进。
+**What changes when a GUI agent learns to imitate its teacher, and how can we test whether those changes help it complete tasks?**
 
-| 研究项目 | 核心问题 | 可运行内容 |
-| --- | --- | --- |
-| [在线蒸馏与空间监督](online-distillation/) | 怎样度量学生模型对教师的拟合？ | [汇总指标复算](online-distillation/metrics.py)、[损失函数](online-distillation/opd_losses.py)、[LoRA 更新](online-distillation/training_core.py) |
-| [SAFE-GUI 失败恢复与分支探索](safe-gui/) | 从同一中间状态出发，什么样的动作比较才可信？ | [分支协议](safe-gui/protocol.py)、[重复点击示例](safe-gui/demo.py)、[反馈测试](safe-gui/test_feedback.py) |
+This repository brings together two experiments on MobileWorld. Online distillation tracks how a 2B student learns from a frozen 32B teacher. SAFE-GUI studies how to restore an intermediate state and compare alternative actions after an interaction fails.
 
-## 先看一个结果
+## 40-second walkthrough
 
-我固定 8 个诊断状态的截图、模型上下文、教师目标和词元前缀，比较同一组状态在训练前后的变化。Control50 实验使用原图输入，按状态等权计算动作分布的每词元平均 KL 散度。训练 288 步后，该指标从 2.528 降至 1.923，相对下降 **23.93%**。
+![A walkthrough of the KL calculation and three offline SAFE-GUI checks](docs/demo/gui-agent-lab-demo.gif)
 
-| 更新步数 | 0 | 50 | 100 | 200 | 288 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 动作 KL / token ↓ | 2.528 | 2.386 | 2.254 | 2.016 | 1.923 |
+[Watch the full-size MP4](https://github.com/zhang808086-web/GUI-Agent-Lab/blob/main/docs/demo/gui-agent-lab-demo.mp4)
 
-这组数据说明学生在固定决策点上更接近教师。真实任务还要经历动作解析、坐标映射、界面变化和多步决策。一个早期错误就可能把模型带到训练时未见过的页面。为此，我分别保留了分布指标和环境评分。
+The walkthrough shows actual command output. It recomputes the reported KL decrease and runs three synthetic SAFE-GUI checks without a model, API key, or connected device.
 
-| 评测环境 | 尝试任务 | 有效评分 | 成功 | 技术缺测 |
-| --- | ---: | ---: | ---: | ---: |
-| 服务器任务 | 105 | 102 | 12 | 3 |
-| 本机网络任务 | 12 | 9 | 0 | 3 |
-| 合计 | 117 | 111 | 12 | 6 |
+## Online distillation
 
-有效子集的成功率为 **12 / 111 = 10.81%**。两组运行环境不同，任务也有历史暴露。这里报告的是该检查点的观测表现，不能据此估计相对基线的因果提升。结果也没有证明蒸馏能稳定提高长任务成功率。
+The student samples actions from the current screenshot and history. The frozen teacher scores the same sampled tokens, and the update changes the student's language-layer LoRA parameters. The spatial supervision experiments used SAM3 masks. The published [loss implementation](online-distillation/opd_losses.py) and [update step](online-distillation/training_core.py) illustrate parts of the training pipeline.
 
-## 运行方法
+![Mean action KL per token falls from 2.528 to 1.923 across five checkpoints from step 0 to step 288](docs/figures/control50-action-kl.png)
 
-在仓库根目录使用 Python 3.10 或更新版本。以下命令只用标准库，不连接设备或远端服务。
+On eight fixed out-of-training diagnostic states, screenshots, teacher targets, and token prefixes were held constant. Mean action KL per token fell from **2.528 to 1.923** over **288 LoRA updates**, a **23.93%** relative reduction. The [CSV](online-distillation/results/diagnostic_report.csv) contains the reported aggregates. Each plotted marker is one recorded checkpoint.
+
+Task outcomes were measured separately. The archived runs recorded **12 successes on 111 valid evaluations**, with **6 additional attempts missing valid scores**. These are observations across two environments. They do not establish a task-success gain from distillation. [Evaluation breakdown](online-distillation/results/evaluation_report.csv)
+
+## SAFE-GUI failure recovery
+
+An action that fails after an emulator restore can be hard to interpret. SAFE-GUI checks the shared starting state and limits the candidate branch to a fixed decision budget. It allows feedback only when repeated clicks produce the same observed state.
+
+The offline example covers three conditions.
+
+| Input | Result |
+| --- | --- |
+| Same click twice and the visible state stays unchanged both times | Insert execution feedback into the candidate prompt |
+| The screen changes after the second click | Skip repeated-click feedback |
+| The intermediate state cannot be restored | Stop before requesting another action |
+
+See the [branch protocol](safe-gui/protocol.py), the [synthetic example](safe-gui/demo.py), and the [feedback tests](safe-gui/test_feedback.py).
+
+## Run locally
+
+From the repository root, use Python 3.10 or newer. These commands use only the standard library.
 
 ~~~sh
 python online-distillation/metrics.py
@@ -37,40 +48,12 @@ python safe-gui/demo.py
 python -m unittest discover -s safe-gui
 ~~~
 
-第一条命令从 CSV 复算降幅和有效评分比例。第二条用合成动作演示反馈触发条件。第三条检查恢复失败、历史截断、超预算和终止处理等分支。
-
-若要检查梯度与参数更新，可在独立环境中安装 PyTorch。测试使用 CPU 小张量，无需下载模型。
+To run the CPU tensor tests for distillation and redraw the figure from the CSV, install the optional dependencies.
 
 ~~~sh
-python -m pip install torch
+python -m pip install torch matplotlib
 python -m unittest discover -s online-distillation
+python online-distillation/plot_kl.py
 ~~~
 
-本次在 Python 3.12 和 CPU 版 PyTorch 下运行了 **38 项测试**。其中 20 项检查分支协议，18 项检查损失及优化器行为。
-
-## 两条研究路线怎样衔接
-
-~~~mermaid
-flowchart TD
-    A[当前界面与历史] --> B[学生模型采样动作]
-    A --> C[冻结教师与空间监督]
-    B --> D[按相同词元前缀计算监督信号]
-    C --> D
-    D --> E[更新学生语言层 LoRA]
-    B --> F[环境执行学生动作]
-    F --> G{任务是否推进}
-    G -->|推进| H[记录新界面和评分]
-    G -->|重复或失败| I[恢复候选决策点]
-    I --> J[检查共同前态与动作差异]
-    J --> K[比较后续轨迹和终局证据]
-~~~
-
-图中下半部分是独立的失败分析实验。历史审计没有产出可直接用于训练的合格偏好对，因此没有把这些候选标签计入在线蒸馏结果。
-
-## 个人工作与复核范围
-
-- 训练侧实现了动作蒸馏损失、空间反馈与学生参数更新检查，做了训练系数对照和固定状态诊断。
-- 交互侧实现了中间状态恢复后的分支控制、重复点击反馈、历史隔离和预算校验，审查失败轨迹能否支持偏好标注。
-- 评测侧分别整理了静态定位、固定状态、跨环境任务三种结果，单独统计技术缺测。
-
-公开代码从研究实现中抽取，去掉了设备控制、模型接入和部署配置。实验表保留汇总值；原始截图、逐步轨迹、模型权重和完整训练管线不随仓库发布。脚本可以复核统计和局部算法行为，无法重跑完整训练。
+The public repository contains the offline examples, selected research modules, and report-level measurements. The full training run depends on model weights, emulator snapshots, and the original server environment, which are outside this release.
